@@ -1,0 +1,35 @@
+WINDOWS UPDATE : NON AKAMAI
+
+Status :
+
+sudo salt BBDSK0731 win_wua.list | \
+awk '
+/Downloaded:/ {getline; print "Downloaded: " $1}
+/Installed:/  {getline; print "Installed: "  $1}
+/Title:/      {getline; sub(/^[[:space:]]+/, "", $0); print "Title: " $0}
+'
+
+
+Install :
+
+sudo salt BBDSK0731 win_wua.install
+
+
+Hang : 
+
+sudo salt -t 1800 BBDSK0731 win_wua.install
+
+
+Restart check :
+
+sudo salt BBDSK0731 win_wua.reboot_required
+
+
+Restart :
+
+sudo salt BBDSK0731 system.reboot
+
+
+Precise kb Download :
+
+sudo salt BBDSK0731 win_wua.install kb='KB2267602'
