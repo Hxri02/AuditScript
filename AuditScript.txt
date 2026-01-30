@@ -1,0 +1,247 @@
+import subprocess
+
+minion_id = "BBDSK0729"
+
+powershell_block = (
+    "$ErrorActionPreference = 'SilentlyContinue';"
+    "function Write-Section($title){Write-Host '';Write-Host \"=== $title ===\";Write-Host ('-'*40)};"
+
+    # Monitor info: manufacturer / model / serial
+
+    "Write-Section 'Monitor Info';"
+    "$monitors = Get-WmiObject -Namespace root\\wmi -Class WmiMonitorID -ErrorAction SilentlyContinue;"
+    "if (-not $monitors) {"
+        "Write-Host 'No monitor information found (WmiMonitorID).';"
+    "} else {"
+        "$monitors | ForEach-Object {"
+            "$mManufacturer = ([System.Text.Encoding]::ASCII.GetString($_.ManufacturerName)).Trim([char]0);"
+            "$mModel = ([System.Text.Encoding]::ASCII.GetString($_.UserFriendlyName)).Trim([char]0);"
+            "$mSerial = ([System.Text.Encoding]::ASCII.GetString($_.SerialNumberID)).Trim([char]0);"
+            "if (-not $mManufacturer) {$mManufacturer = 'Unknown' };"
+            "if (-not $mModel) {$mModel = 'Unknown' };"
+            "if (-not $mSerial) {$mSerial = 'Unknown' };"
+            "[PSCustomObject]@{"
+                "Manufacturer = $mManufacturer;"
+                "Model = $mModel;"
+                "SerialNumber = $mSerial"
+            "}"
+        "} | Format-Table -AutoSize;"
+     "}"
+
+    # Date and Time
+
+    "Write-Section 'Date and Time';"
+    "$now = Get-Date;"
+    "$tz  = (Get-TimeZone).Id;"
+    "Write-Host ('Current Date/Time : {0}' -f $now);"
+    "Write-Host ('Time Zone         : {0}' -f $tz);"
+
+    # Hardware info: Manufacturer / Model / SerialNumber
+
+    "Write-Section 'Hardware Info';"
+    "$cs   = Get-CimInstance -ClassName Win32_ComputerSystem;"
+    "$bios = Get-CimInstance -ClassName Win32_BIOS;"
+    "$man  = $cs.Manufacturer;"
+    "$model= $cs.Model;"
+    "$sn   = $bios.SerialNumber;"
+    "Write-Host ('Manufacturer : {0}' -f $man);"
+    "Write-Host ('Model        : {0}' -f $model);"
+    "Write-Host ('Serial       : {0}' -f $sn);"
+
+    # Disk Encryption
+    "Write-Section 'Disk Encryption';"
+    "Get-BitLockerVolume | Select MountPoint,VolumeStatus,EncryptionPercentage | Format-Table -AutoSize;"
+
+    # Local Users
+
+    "Write-Section 'Local Users';"
+    "Get-LocalUser | Select Name,Enabled | Format-Table -AutoSize;"
+
+    # Users in C:\Users
+
+    "Write-Section 'Users in C:\\Users';"
+    "Get-ChildItem 'C:\\Users' | Select Name | Format-Table -AutoSize;"
+
+    # Other Installed Software
+
+    "Write-Section 'Other Installed Software';"
+    "$paths=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
+    "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*');"
+    "Get-ItemProperty $paths | "
+    "Where-Object { $_.DisplayName -and $_.DisplayName -notlike 'Security Update for Microsoft*' -and $_.DisplayName -notlike 'Update for Microsoft*' } | "
+    "Select-Object DisplayName,DisplayVersion | Sort-Object DisplayName | Format-Table -AutoSize;"
+
+    # Printer Spooler
+
+    "Write-Section 'Printer Spooler';"
+    "Get-Service Spooler | Select Status,StartType | Format-Table -AutoSize;"
+
+    # USB Block
+
+    "Write-Section 'USB Block';"
+    "$usb=Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\USBSTOR' -Name Start -ErrorAction SilentlyContinue;"
+    "if($usb -and $usb.Start -eq 4){'USB BLOCKED'}else{'USB NOT BLOCKED'};"
+
+    # Bluetooth
+
+    "Write-Section 'Bluetooth';"
+    "Get-Service bthserv -ErrorAction SilentlyContinue | Select Status,StartType | Format-Table -AutoSize;"
+
+    # Snipping Tool
+
+    "Write-Section 'Snipping Tool';"
+    "if(Get-Command 'snippingtool.exe' -ErrorAction SilentlyContinue){'Available'}else{'Not Available'};"
+
+    # Snip & Sketch
+
+    "Write-Section 'Snip & Sketch';"
+    "if(Get-AppxPackage -Name *ScreenSketch* -ErrorAction SilentlyContinue){'Available (AppX)'}"
+    "elseif(Test-Path 'C:\\Windows\\System32\\SnipAndSketch.exe'){'Available (EXE)'}"
+    "else{'Not Available'};"
+
+    # Games
+
+    "Write-Section 'Games Installed';"
+    "$sol = Get-AppxPackage -Name Microsoft.MicrosoftSolitaireCollection -ErrorAction SilentlyContinue;"
+    "if ($null -ne $sol) { Write-Host 'Microsoft Solitaire Collection : Installed' } "
+    "else { Write-Host 'Microsoft Solitaire Collection : Not Installed' };"
+    "$games = Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'game' };"
+    "if ($games) {"
+        "Write-Host '';"
+        "$games | Select-Object Name,PackageFullName | Format-Table -AutoSize;"
+    "} else {"
+        "Write-Host 'No other AppX packages with ''game'' in the name were found.';"
+    "};"
+
+    # Admin Rights
+
+    "Write-Section 'Admin Rights';"
+    "$p=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent());"
+    "if($p.IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)){'User has ADMIN rights'}else{'User does NOT have ADMIN rights'};"
+
+    # Windows Activation
+
+    "Write-Section 'Windows Activation Status';"
+    "Get-CimInstance SoftwareLicensingProduct | Where-Object { $_.PartialProductKey } | "
+    "Select-Object Name,LicenseStatus | Format-Table -AutoSize;"
+
+    # AV Status with last scan
+
+    "Write-Section 'AV Status (Last Scan)';"
+    "$mp = Get-MpComputerStatus;"
+    "$mp | Select-Object AMServiceEnabled,AntivirusEnabled,AntispywareEnabled,RealTimeProtectionEnabled,QuickScanEndTime,FullScanEndTime | Format-Table -AutoSize;"
+    "Write-Host '';"
+    "Write-Host ('Last Quick Scan End : {0}' -f $mp.QuickScanEndTime);"
+    "Write-Host ('Last Full  Scan End : {0}' -f $mp.FullScanEndTime);"
+
+    # User Profiles / lock info
+
+    "Write-Section 'User Profiles (Lock Status Info)';"
+    "Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList' | "
+    "ForEach-Object { "
+        "$p = Get-ItemProperty $_.PsPath; "
+        "[PSCustomObject]@{ "
+            "SID = $_.PSChildName; "
+            "ProfilePath = $p.ProfileImagePath; "
+            "State = $p.State; "
+            "RefCount = $p.RefCount "
+        "} "
+    "} | Format-Table -AutoSize;"
+
+    # Windows Update status
+
+    "Write-Section 'Windows Update Status';"
+    "$lastUpdate = Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1;"
+    "if ($lastUpdate) {"
+        "Write-Host ('Last Update Installed On : {0}' -f $lastUpdate.InstalledOn);"
+        "Write-Host ('Last Update ID           : {0}' -f $lastUpdate.HotFixID);"
+    "} else {"
+        "Write-Host 'No updates reported by Get-HotFix.';"
+    "};"
+    "$days = 30;"
+    "if ($lastUpdate -and $lastUpdate.InstalledOn -gt (Get-Date).AddDays(-$days)) {"
+        "Write-Host ('Update Status            : Up to date (updated within last {0} days)' -f $days);"
+    "} else {"
+        "Write-Host ('Update Status            : NOT up to date (no updates in last {0} days)' -f $days);"
+    "};"
+
+    # Internet connectivity
+
+    "Write-Section 'Internet Connectivity';"
+    "if(Test-Connection -ComputerName 8.8.8.8 -Count 2 -Quiet){'Internet Available'}else{'No Internet'};"
+
+    # Manual Dns
+
+    "Write-Section 'IPv4 DNS Servers';"
+    "$dnsv4 = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue;"
+    "if ($dnsv4) {"
+        "$dnsv4 | Where-Object { $_.ServerAddresses -and $_.ServerAddresses.Count -gt 0 } | "
+        "ForEach-Object { "
+            "[PSCustomObject]@{ InterfaceAlias = $_.InterfaceAlias; InterfaceIndex = $_.InterfaceIndex; ServerAddresses = ($_.ServerAddresses -join ', ') } "
+        "} | Format-Table -AutoSize;"
+    "} else {"
+        "Write-Host 'No IPv4 DNS configuration found.';"
+    "};"
+
+    #MS Office 2013 Activation
+
+    "Write-Section 'MS Office 2013 Activation';"
+    "$officePaths = @("
+        "'C:\\Program Files\\Microsoft Office\\Office15',"
+        "'C:\\Program Files (x86)\\Microsoft Office\\Office15'"
+    ");"
+    "$osppPath = $null;"
+    "foreach ($p in $officePaths) {"
+        "$candidate = Join-Path $p 'OSPP.VBS';"
+        "if (Test-Path $candidate) { $osppPath = $candidate; break }"
+    "};"
+    "if (-not $osppPath) {"
+        "Write-Host 'Office 2013 OSPP.VBS not found – Excel 2013 may not be installed or uses another path.';"
+    "} else {"
+        "$raw = & 'cscript.exe' '//Nologo' $osppPath '/dstatus' 2>&1;"
+        "if (-not $raw) {"
+            "Write-Host 'No Office license info returned.';"
+        "} else {"
+            "$licLine  = $raw | Where-Object { $_ -match 'LICENSE STATUS' } | Select-Object -First 1;"
+            "$keyLine  = $raw | Where-Object { $_ -match 'Last 5 characters of installed product key' } | Select-Object -First 1;"
+            "$status   = $null;"
+            "$last5    = $null;"
+            "if ($licLine) {"
+                "if ($licLine -match '---LICENSED---') { $status = 'Licensed' }"
+                "else { $status = 'Not Licensed' }"
+            "} else {"
+                "$status = 'Not Licensed (no license line found)'"
+            "};"
+            "if ($keyLine -and $keyLine -match 'Last 5 characters of installed product key:\\s*(\\S+)$') {"
+                "$last5 = $Matches[1]"
+            "};"
+            "Write-Host ('Office 2013 Status        : {0}' -f $status);"
+            "if ($status -eq 'Licensed' -and $last5) {"
+                "Write-Host ('Office 2013 Key (last 5): {0}' -f $last5);"
+            "} else {"
+                "Write-Host 'Office 2013 Key (last 5): N/A';"
+            "}"
+        "}"
+    "};"
+
+    # Footer
+
+    "Write-Host '';Write-Host ('='*60);Write-Host 'Audit completed!';"
+)
+
+salt_cmd = [
+    "sudo", "salt", minion_id, "cmd.run",
+    f"powershell -NoProfile -ExecutionPolicy Bypass -Command \"{powershell_block}\""
+]
+
+proc = subprocess.Popen(salt_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+stdout, stderr = proc.communicate()
+
+if stdout:
+    for line in stdout.decode('utf-8', errors='ignore').splitlines():
+        if "Security Update for Microsoft" in line or "Update for Microsoft" in line:
+            continue
+        print(line)
+
+if stderr:
+    print("ERROR:", stderr.decode('utf-8', errors='ignore'))
